@@ -1,0 +1,60 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.keystore
+!android/app/debug.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env
+.env.*
+!.env.example
+!.env.*.example
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+example
+
+# generated Apple native folder
+/ios
+
+# Android source is committed; only local state and build output are ignored.
+/android/.gradle/
+/android/.kotlin/
+/android/**/.cxx/
+/android/**/build/
+/android/local.properties
+/android/captures/
+*.apk
+*.aab
+*.ap_
+*.hprof

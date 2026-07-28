@@ -1,0 +1,63 @@
+# Operating systems
+.DS_Store
+._*
+Thumbs.db
+
+# IDE and local editor state
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.orig
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# JavaScript / Expo dependencies and generated output
+**/node_modules/
+**/.expo/
+**/.cache/
+**/dist/
+**/web-build/
+**/coverage/
+**/.metro-health-check*
+**/expo-env.d.ts
+*.tsbuildinfo
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Generated Apple native project
+mobile/ios/
+
+# Android local state and build output
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/**/.cxx/
+mobile/android/**/build/
+mobile/android/local.properties
+mobile/android/captures/
+*.apk
+*.aab
+*.ap_
+*.hprof
+
+# Signing files are private. The bundled debug key is intentionally retained
+# because the current internal release build uses the standard debug identity.
+*.jks
+*.keystore
+!mobile/android/app/debug.keystore
