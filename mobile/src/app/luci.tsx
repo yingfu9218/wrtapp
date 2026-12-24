@@ -2,8 +2,9 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { WebView } from 'react-native-webview';
 
-import { Card, Screen, TopBar } from '@/components/layout';
+import { Card, ErrorState, LoadingState, Screen, TopBar } from '@/components/layout';
 import { AppText } from '@/components/text';
+import { useAsyncData } from '@/hooks/use-async-data';
 import { useRouterSession } from '@/state/router-session';
 import { colors } from '@/theme/tokens';
 
@@ -16,9 +17,11 @@ export default function LuciScreen() {
       ? params.path
       : '/cgi-bin/luci/';
   const uri = rpc ? new URL(path, `${rpc.baseUrl}/`).toString() : '';
-  const cookie = rpc
-    ? `sysauth_http=${rpc.sessionId}; sysauth_https=${rpc.sessionId}`
-    : '';
+  // 先建立 LuCI 会话，WebView 与网络请求共用同一份 Cookie。
+  const login = useAsyncData(async () => {
+    if (Platform.OS !== 'web' && rpc) await rpc.loginLuci();
+    return true;
+  }, rpc);
 
   if (mode === 'demo' || !rpc) {
     return (
@@ -44,13 +47,26 @@ export default function LuciScreen() {
     );
   }
 
+  if (!login.data) {
+    return (
+      <Screen>
+        <TopBar title={params.title || 'LuCI'} />
+        {login.error && !login.refreshing ? (
+          <ErrorState message={login.error} onRetry={login.reload} />
+        ) : (
+          <LoadingState label="正在登录 LuCI…" />
+        )}
+      </Screen>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.top}>
         <TopBar title={params.title || 'LuCI'} />
       </View>
       <WebView
-        source={{ uri, headers: { Cookie: cookie } }}
+        source={{ uri }}
         sharedCookiesEnabled
         thirdPartyCookiesEnabled
         javaScriptEnabled

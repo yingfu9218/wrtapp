@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import {
-  Check,
-  ChevronDown,
   ChevronRight,
-  Clock3,
   ExternalLink,
+  ListChecks,
+  Plus,
   ShieldCheck,
 } from 'lucide-react-native';
 
-import { Chip, PrimaryButton } from '@/components/buttons';
+import { Chip } from '@/components/buttons';
 import {
   Card,
   ErrorState,
@@ -19,297 +18,284 @@ import {
   SectionHeader,
   TopBar,
 } from '@/components/layout';
+import { formatWeekdays, weekdayOptions } from '@/components/schedule';
 import { AppText, Muted } from '@/components/text';
 import { useAsyncData } from '@/hooks/use-async-data';
 import { useRouterSession } from '@/state/router-session';
 import { colors, radii } from '@/theme/tokens';
-import type { AppFilterSnapshot } from '@/types/router';
+import type { AppFilterRule, AppFilterRuleKind } from '@/types/router';
+
+const kinds: [AppFilterRuleKind, string, string][] = [
+  ['app', '应用过滤', '在指定时段内阻止所选应用，其他上网不受影响。'],
+  ['access', '访问控制', '按时段、每日时长或流量限制设备的全部上网。'],
+];
+
+const luciPages: [string, string][] = [
+  ['高级设置', '/cgi-bin/luci/admin/services/oaf/advanced'],
+  ['特征库', '/cgi-bin/luci/admin/services/oaf/feature'],
+];
+
+function describeSchedule(rule: AppFilterRule): string {
+  if (rule.kind === 'access' && rule.limitMode !== 'range') {
+    const unit = rule.limitMode === 'duration' ? '分钟' : 'MB';
+    if (new Set(rule.dailyLimits).size === 1) {
+      return `每天 ${rule.dailyLimits[0]} ${unit}`;
+    }
+    return weekdayOptions
+      .filter(([day]) => rule.dailyLimits[day] > 0)
+      .map(([day, label]) => `周${label} ${rule.dailyLimits[day]}`)
+      .join(' · ')
+      .concat(` ${unit}`);
+  }
+  return rule.periods
+    .map((item) => `${formatWeekdays(item.weekdays)} ${item.start}–${item.end}`)
+    .join('；');
+}
 
 export default function AppFilterScreen() {
   const router = useRouter();
   const { repository } = useRouterSession();
   const state = useAsyncData(() => repository!.getAppFilter(), repository);
-  const [enabled, setEnabled] = useState(false);
-  const [mode, setMode] = useState<AppFilterSnapshot['mode']>('selected');
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [kind, setKind] = useState<AppFilterRuleKind>('app');
+  const [busy, setBusy] = useState<string | null>(null);
+  const firstFocus = useRef(true);
+  const { reload } = state;
 
-  useEffect(() => {
-    if (!state.data) return;
-    const next = state.data;
-    const task = setTimeout(() => {
-      setEnabled(next.enabled);
-      setMode(next.mode);
-      setSelected(new Set(next.selectedAppIds));
-    }, 0);
-    return () => clearTimeout(task);
-  }, [state.data]);
-
-  const selectedCount = selected.size;
-  const totalCount = useMemo(
-    () => state.data?.categories.reduce((sum, item) => sum + item.apps.length, 0) ?? 0,
-    [state.data],
+  useFocusEffect(
+    useCallback(() => {
+      // 首次加载由 useAsyncData 负责，从编辑页返回时再刷新。
+      if (firstFocus.current) {
+        firstFocus.current = false;
+        return;
+      }
+      reload().catch(() => undefined);
+    }, [reload]),
   );
 
   if (state.loading && !state.data) {
-    return <Screen><TopBar title="应用过滤" /><LoadingState /></Screen>;
+    return <Screen><TopBar title="OpenAppFilter" /><LoadingState /></Screen>;
   }
   if (state.error && !state.data) {
     return (
       <Screen>
-        <TopBar title="应用过滤" />
+        <TopBar title="OpenAppFilter" />
         <ErrorState message={state.error} onRetry={state.reload} />
       </Screen>
     );
   }
   const data = state.data!;
-  if (!data.installed) {
+  if (data.availability !== 'ready') {
+    const outdated = data.availability === 'outdated';
     return (
-      <Screen>
-        <TopBar title="应用过滤" />
+      <Screen refreshing={state.refreshing} onRefresh={state.reload}>
+        <TopBar title="OpenAppFilter" />
         <Card>
-          <AppText kind="headline">OpenAppFilter 不可用</AppText>
-          <Muted>路由器未暴露 appfilter ubus 对象，请检查服务是否已安装并启动。</Muted>
+          <AppText kind="headline">
+            {outdated ? '需要升级 OpenAppFilter' : 'OpenAppFilter 未安装'}
+          </AppText>
+          <Muted>
+            {outdated
+              ? '路由器上的 OpenAppFilter 早于 7.0，规则格式与当前 App 不兼容。请升级固件或 luci-app-oaf 后重试。'
+              : '没有在路由器上找到 OpenAppFilter 的配置。'}
+          </Muted>
         </Card>
       </Screen>
     );
   }
 
-  const toggleApp = (id: number) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+  const group = data[kind];
+  const [, kindTitle, kindDescription] = kinds.find(([id]) => id === kind)!;
 
-  const save = async () => {
-    setSaving(true);
+  const run = async (key: string, operation: () => Promise<void>) => {
+    setBusy(key);
     try {
-      await repository!.saveAppFilter(data, {
-        enabled,
-        mode,
-        selectedAppIds: [...selected],
-      });
-      await state.reload();
-      Alert.alert('已保存', '过滤设置已写入 OpenAppFilter 并重新加载规则。');
+      await operation();
     } catch (reason) {
       Alert.alert(
-        '保存失败',
-        reason instanceof Error ? reason.message : '无法保存应用过滤规则',
+        '操作失败',
+        reason instanceof Error ? reason.message : '无法更新 OpenAppFilter',
       );
     } finally {
-      setSaving(false);
+      await state.reload().catch(() => undefined);
+      setBusy(null);
     }
   };
 
+  const openRule = (rule?: AppFilterRule) =>
+    router.push({
+      pathname: '/appfilter/rule',
+      params: { kind, ...(rule ? { id: String(rule.id) } : {}) },
+    } as unknown as Href);
+
   return (
     <Screen refreshing={state.refreshing} onRefresh={state.reload}>
-      <TopBar title="应用过滤" />
+      <TopBar title="OpenAppFilter" />
 
       <Card style={styles.hero}>
-        <View style={styles.heroIcon}>
+        <View style={styles.icon}>
           <ShieldCheck size={24} color={colors.blueDark} />
         </View>
-        <View style={styles.heroCopy}>
+        <View style={styles.copy}>
           <AppText kind="headline">
-            {data.engineRunning ? '识别引擎运行中' : enabled ? '等待引擎运行' : '过滤已关闭'}
+            {data.running ? '服务运行中' : '服务未运行'}
           </AppText>
           <Muted>
-            {data.version ? `OpenAppFilter ${data.version}` : 'OpenAppFilter'}
-            {' · '}
-            已选 {selectedCount} / {totalCount}
+            {[
+              data.version && `版本 ${data.version}`,
+              data.featureVersion && `特征库 ${data.featureVersion}`,
+              data.appCount && `${data.appCount} 个应用`,
+            ]
+              .filter(Boolean)
+              .join(' · ') || '版本未知'}
           </Muted>
+          {data.deviceTime ? (
+            <Muted>路由器时间 {data.deviceTime.replace('T', ' ')}</Muted>
+          ) : null}
+        </View>
+      </Card>
+
+      <View style={styles.chips}>
+        {kinds.map(([id, label]) => (
+          <Chip
+            key={id}
+            label={`${label} ${data[id].rules.length}`}
+            selected={kind === id}
+            onPress={() => setKind(id)}
+          />
+        ))}
+      </View>
+
+      <Card style={styles.row}>
+        <View style={styles.copy}>
+          <AppText style={styles.bold}>启用{kindTitle}</AppText>
+          <Muted>{kindDescription}</Muted>
         </View>
         <Switch
-          value={enabled}
-          onValueChange={setEnabled}
+          accessibilityLabel={`启用${kindTitle}`}
+          value={group.enabled}
+          disabled={busy != null}
+          onValueChange={(enabled) =>
+            run('master', () => repository!.setAppFilterEnabled(kind, enabled))
+          }
           trackColor={{ false: colors.line, true: colors.green }}
         />
       </Card>
 
-      <SectionHeader title="过滤范围" />
-      <View style={styles.modeRow}>
-        <Chip
-          label="指定应用"
-          selected={mode === 'selected'}
-          onPress={() => setMode('selected')}
-        />
-        <Chip
-          label="全部已识别应用"
-          selected={mode === 'all'}
-          onPress={() => setMode('all')}
-        />
-      </View>
-      <Muted>
-        这里遵循路由器当前 OpenAppFilter 源码逻辑：选择“指定应用”时，下方勾选项会被过滤。
-      </Muted>
+      <SectionHeader
+        title="规则"
+        action={
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => openRule()}
+            style={styles.add}>
+            <Plus size={16} color={colors.blueDark} />
+            <AppText kind="caption" style={styles.link}>添加</AppText>
+          </Pressable>
+        }
+      />
+      {group.rules.length ? (
+        <Card style={styles.list}>
+          {group.rules.map((rule, index) => (
+            <View
+              key={rule.id}
+              style={[styles.rule, index > 0 && styles.border]}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openRule(rule)}
+                style={({ pressed }) => [styles.copy, pressed && styles.pressed]}>
+                <AppText style={styles.bold}>{rule.name}</AppText>
+                <Muted>
+                  {rule.scope === 'all' ? '全部设备' : rule.userName || rule.mac}
+                  {rule.kind === 'app' ? ` · ${rule.appIds.length} 个应用` : ''}
+                </Muted>
+                <Muted>{describeSchedule(rule) || '未设置时段'}</Muted>
+              </Pressable>
+              <Switch
+                accessibilityLabel={`启用规则 ${rule.name}`}
+                value={rule.enabled}
+                disabled={busy != null}
+                onValueChange={(enabled) =>
+                  run(`rule-${rule.id}`, () =>
+                    repository!.saveAppFilterRule({ ...rule, enabled }),
+                  )
+                }
+                trackColor={{ false: colors.line, true: colors.green }}
+              />
+            </View>
+          ))}
+        </Card>
+      ) : (
+        <Card style={styles.empty}>
+          <Muted>还没有{kindTitle}规则，点右上角“添加”创建。</Muted>
+        </Card>
+      )}
 
       <Pressable
-        onPress={() => router.push('/appfilter/time' as Href)}
-        style={({ pressed }) => [
-          styles.timeEntry,
-          pressed && styles.pressed,
-        ]}>
-        <View style={styles.timeIcon}>
-          <Clock3 size={21} color={colors.blueDark} />
+        accessibilityRole="button"
+        onPress={() =>
+          router.push({
+            pathname: '/appfilter/whitelist',
+            params: { kind },
+          } as unknown as Href)
+        }
+        style={({ pressed }) => [styles.entry, pressed && styles.pressed]}>
+        <View style={styles.icon}>
+          <ListChecks size={21} color={colors.blueDark} />
         </View>
-        <View style={styles.timeCopy}>
-          <AppText style={styles.categoryTitle}>时间规则</AppText>
-          <Muted>固定时段、动态循环与每日上网限额</Muted>
+        <View style={styles.copy}>
+          <AppText style={styles.bold}>{kindTitle}白名单</AppText>
+          <Muted>名单中的设备不受{kindTitle}规则限制</Muted>
         </View>
         <ChevronRight size={19} color={colors.muted} />
       </Pressable>
 
-      {mode === 'selected' ? (
-        <>
-          <SectionHeader title="应用分类" />
-          <Card style={styles.categoryList}>
-            {data.categories.map((category, index) => {
-              const isExpanded = expanded === category.name;
-              const categorySelected = category.apps.filter((app) =>
-                selected.has(app.id),
-              ).length;
-              return (
-                <View
-                  key={`${category.name}-${index}`}
-                  style={index > 0 ? styles.categoryBorder : undefined}>
-                  <Pressable
-                    onPress={() =>
-                      setExpanded((value) =>
-                        value === category.name ? null : category.name,
-                      )
-                    }
-                    style={styles.categoryHeader}>
-                    <View style={styles.categoryCopy}>
-                      <AppText style={styles.categoryTitle}>{category.name}</AppText>
-                      <Muted>
-                        已选 {categorySelected} / {category.apps.length}
-                      </Muted>
-                    </View>
-                    {isExpanded ? (
-                      <ChevronDown size={19} color={colors.muted} />
-                    ) : (
-                      <ChevronRight size={19} color={colors.muted} />
-                    )}
-                  </Pressable>
-                  {isExpanded
-                    ? category.apps.map((app) => {
-                        const checked = selected.has(app.id);
-                        return (
-                          <Pressable
-                            key={app.id}
-                            onPress={() => toggleApp(app.id)}
-                            style={styles.appRow}>
-                            <View
-                              style={[
-                                styles.checkbox,
-                                checked && styles.checkboxChecked,
-                              ]}>
-                              {checked ? (
-                                <Check size={14} color={colors.surface} />
-                              ) : null}
-                            </View>
-                            <AppText style={styles.appName}>{app.name}</AppText>
-                            <AppText kind="data" style={styles.appId}>
-                              {app.id}
-                            </AppText>
-                          </Pressable>
-                        );
-                      })
-                    : null}
-                </View>
-              );
-            })}
-          </Card>
-        </>
-      ) : null}
-
-      <PrimaryButton
-        label="保存过滤规则"
-        onPress={save}
-        loading={saving}
-      />
-      <Pressable
-        onPress={() =>
-          router.push({
-            pathname: '/luci',
-            params: {
-              title: 'OpenAppFilter 高级管理',
-              path: '/cgi-bin/luci/admin/services/appfilter',
-            },
-          })
-        }
-        style={styles.luci}>
-        <ExternalLink size={17} color={colors.blueDark} />
-        <AppText kind="caption" style={styles.luciText}>
-          打开 LuCI 中的用户、时段和特征库设置
-        </AppText>
-      </Pressable>
+      <View style={styles.links}>
+        {luciPages.map(([label, path]) => (
+          <Pressable
+            key={path}
+            accessibilityRole="button"
+            onPress={() =>
+              router.push({
+                pathname: '/luci',
+                params: { title: `OpenAppFilter ${label}`, path },
+              })
+            }
+            style={styles.luci}>
+            <ExternalLink size={16} color={colors.blueDark} />
+            <AppText kind="caption" style={styles.link}>LuCI Web {label}</AppText>
+          </Pressable>
+        ))}
+      </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   hero: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  heroIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+  icon: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
     backgroundColor: colors.surfaceBlue,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  heroCopy: { flex: 1, gap: 4 },
-  modeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  categoryList: { paddingVertical: 0 },
-  categoryBorder: { borderTopWidth: 1, borderTopColor: colors.line },
-  categoryHeader: {
-    minHeight: 62,
+  copy: { flex: 1, gap: 3 },
+  bold: { fontWeight: '700' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  add: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6 },
+  link: { color: colors.blueDark, fontWeight: '700' },
+  list: { paddingVertical: 0 },
+  rule: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 12,
+    paddingVertical: 13,
   },
-  categoryCopy: { flex: 1, gap: 3 },
-  categoryTitle: { fontWeight: '700' },
-  appRow: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingLeft: 4,
-    borderTopWidth: 1,
-    borderTopColor: colors.surfaceSoft,
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: colors.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxChecked: {
-    backgroundColor: colors.blue,
-    borderColor: colors.blue,
-  },
-  appName: { flex: 1 },
-  appId: { color: colors.muted, fontSize: 9 },
-  luci: {
-    minHeight: 44,
-    borderRadius: radii.md,
-    backgroundColor: colors.surfaceBlue,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-  },
-  luciText: { color: colors.blueDark, fontWeight: '700' },
-  timeEntry: {
+  border: { borderTopWidth: 1, borderTopColor: colors.line },
+  empty: { alignItems: 'center', paddingVertical: 24 },
+  entry: {
     minHeight: 68,
     borderWidth: 1,
     borderColor: colors.line,
@@ -319,14 +305,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 11,
   },
-  timeIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+  links: { flexDirection: 'row', gap: 10 },
+  luci: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: radii.md,
     backgroundColor: colors.surfaceBlue,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 7,
   },
-  timeCopy: { flex: 1, gap: 3 },
   pressed: { opacity: 0.62 },
 });

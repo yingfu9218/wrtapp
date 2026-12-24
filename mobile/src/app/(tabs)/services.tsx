@@ -6,6 +6,7 @@ import {
   CloudCog,
   Gauge,
   ListFilter,
+  Network,
   Shield,
 } from 'lucide-react-native';
 
@@ -22,6 +23,7 @@ const serviceIcons = {
   appfilter: ListFilter,
   turboacc: Gauge,
   ddns: CloudCog,
+  upnp: Network,
 };
 
 export default function ServicesScreen() {
@@ -39,6 +41,8 @@ export default function ServicesScreen() {
     if (service.id === 'openclash') router.push('/openclash');
     if (service.id === 'timecontrol') router.push('/timecontrol');
     if (service.id === 'appfilter') router.push('/appfilter' as Href);
+    if (service.id === 'ddns') router.push('/ddns' as Href);
+    if (service.id === 'upnp') router.push('/upnp' as Href);
   };
 
   return (
@@ -50,7 +54,13 @@ export default function ServicesScreen() {
       <Card style={styles.list}>
         {(state.data?.services ?? []).map((service, index) => {
           const Icon = serviceIcons[service.id];
-          const supported = ['openclash', 'timecontrol', 'appfilter'].includes(service.id);
+          const supported = [
+            'openclash',
+            'timecontrol',
+            'appfilter',
+            'ddns',
+            'upnp',
+          ].includes(service.id);
           return (
             <Pressable
               key={service.id}

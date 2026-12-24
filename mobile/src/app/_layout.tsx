@@ -10,12 +10,21 @@ export default function RootLayout() {
       <RouterSessionProvider>
         <StatusBar style="dark" />
         <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
-          <Stack.Screen name="index" options={{ animation: 'fade' }} />
-          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="index" options={{ animation: 'none' }} />
+          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
           <Stack.Screen name="openclash/index" />
+          <Stack.Screen name="openclash/dashboard" />
+          <Stack.Screen name="openclash/proxies" />
+          <Stack.Screen name="openclash/connections" />
+          <Stack.Screen name="openclash/configs" />
+          <Stack.Screen name="openclash/settings" />
+          <Stack.Screen name="openclash/logs" />
           <Stack.Screen name="appfilter/index" />
-          <Stack.Screen name="appfilter/time" />
+          <Stack.Screen name="appfilter/rule" />
+          <Stack.Screen name="appfilter/whitelist" />
           <Stack.Screen name="timecontrol/index" />
+          <Stack.Screen name="ddns/index" />
+          <Stack.Screen name="upnp/index" />
           <Stack.Screen name="wifi/edit" />
           <Stack.Screen name="wifi/scan" />
           <Stack.Screen name="health/index" />

@@ -1,19 +1,23 @@
-import { useCallback, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import type { ReactNode } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { useRouter, type Href } from 'expo-router';
 import {
-  Activity,
-  ExternalLink,
+  Cable,
+  ChevronRight,
   FileCog,
   Globe2,
+  LayoutDashboard,
+  Network,
   Play,
   Power,
   RefreshCcw,
+  ScrollText,
   Shield,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react-native';
 
-import { Chip, PrimaryButton } from '@/components/buttons';
+import { Chip } from '@/components/buttons';
 import {
   Card,
   ErrorState,
@@ -24,98 +28,88 @@ import {
 } from '@/components/layout';
 import { AppText, Muted } from '@/components/text';
 import { useAsyncData } from '@/hooks/use-async-data';
+import { useConfirmedAction } from '@/hooks/use-confirmed-action';
+import { useFocusPolling } from '@/hooks/use-focus-polling';
+import { formatBytes } from '@/lib/format';
 import { useRouterSession } from '@/state/router-session';
 import { colors, radii } from '@/theme/tokens';
 import type { ClashMode } from '@/types/router';
 
 function formatRate(bytes?: number) {
-  if (bytes == null) return '—';
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB/s`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB/s`;
-  return `${bytes.toFixed(0)} B/s`;
+  return bytes == null ? '—' : `${formatBytes(bytes)}/s`;
 }
+
+const sections: {
+  href: string;
+  title: string;
+  detail: string;
+  Icon: typeof Network;
+}[] = [
+  { href: '/openclash/proxies', title: '策略组与节点', detail: '切换节点、测试延迟', Icon: Network },
+  { href: '/openclash/connections', title: '活动连接', detail: '查看命中规则和出口，关闭连接', Icon: Cable },
+  { href: '/openclash/configs', title: '配置与订阅', detail: '切换配置，更新订阅、节点和规则提供者', Icon: FileCog },
+  { href: '/openclash/settings', title: '运行设置', detail: 'TUN、绕过大陆、嗅探、日志级别', Icon: SlidersHorizontal },
+  { href: '/openclash/logs', title: '日志', detail: '插件日志与核心日志', Icon: ScrollText },
+  { href: '/openclash/dashboard', title: 'MetaCubeXD 管理面板', detail: '在 App 内打开完整的 Web 面板', Icon: LayoutDashboard },
+];
 
 export default function OpenClashScreen() {
   const router = useRouter();
   const { repository } = useRouterSession();
   const state = useAsyncData(() => repository!.getOpenClash(), repository);
-  const [action, setAction] = useState<string | null>(null);
-  const setData = state.setData;
+  const { busy, execute } = useConfirmedAction(state.reload);
 
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const poll = async () => {
-        try {
-          const next = await repository!.getOpenClash();
-          if (active) setData(next);
-        } catch {
-          // 保留最后一次成功数据；手动下拉刷新仍会展示具体错误。
-        } finally {
-          if (active) timer = setTimeout(poll, 3000);
-        }
-      };
-      timer = setTimeout(poll, 3000);
-      return () => {
-        active = false;
-        if (timer) clearTimeout(timer);
-      };
-    }, [repository, setData]),
-  );
+  useFocusPolling(async () => {
+    state.setData(await repository!.getOpenClash());
+  });
 
   if (state.loading && !state.data) {
     return <Screen><TopBar title="OpenClash" /><LoadingState /></Screen>;
   }
-  if (state.error && !state.data) {
+  if (!state.data) {
     return (
       <Screen>
         <TopBar title="OpenClash" />
-        <ErrorState message={state.error} onRetry={state.reload} />
+        <ErrorState message={state.error ?? '加载失败'} onRetry={state.reload} />
       </Screen>
     );
   }
-  const data = state.data!;
+  const data = state.data;
 
-  const runAction = async (
-    label: string,
-    operation: () => Promise<void>,
-    success?: string,
-  ) => {
-    setAction(label);
-    try {
-      await operation();
-      if (success) Alert.alert('操作已提交', success);
-      await state.reload();
-    } catch (reason) {
-      Alert.alert('操作失败', reason instanceof Error ? reason.message : 'OpenClash 操作失败');
-    } finally {
-      setAction(null);
-    }
-  };
+  const toggle = () =>
+    execute({
+      key: 'power',
+      confirm: data.running
+        ? {
+            title: '停止 OpenClash？',
+            message: '代理流量将回到路由器原始转发路径，现有代理连接会中断。',
+            label: '确认停止',
+            danger: true,
+          }
+        : {
+            title: '启动 OpenClash？',
+            message: '将使用当前配置启动服务，可能需要一分钟，期间网络可能短暂中断。',
+            label: '确认启动',
+          },
+      run: () => repository!.openClashAction(data.running ? 'stop' : 'start'),
+    });
 
-  const changeMode = (mode: ClashMode) => {
+  const changeMode = (mode: ClashMode, label: string) => {
     if (mode === data.mode) return;
-    runAction('mode', () => repository!.setOpenClashMode(mode));
-  };
-
-  const toggle = () => {
-    const next = data.running ? 'stop' : 'start';
-    Alert.alert(
-      data.running ? '停止 OpenClash？' : '启动 OpenClash？',
-      data.running
-        ? '代理流量将回到路由器原始转发路径。'
-        : '将使用 OpenClash 当前配置启动服务。',
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: data.running ? '确认停止' : '确认启动',
-          style: data.running ? 'destructive' : 'default',
-          onPress: () =>
-            runAction('power', () => repository!.openClashAction(next)),
-        },
-      ],
-    );
+    execute({
+      key: 'mode',
+      confirm: {
+        title: `切换为${label}模式？`,
+        message:
+          mode === 'rule'
+            ? '流量将按配置中的规则选择出口。'
+            : mode === 'global'
+              ? '所有流量都会经过 GLOBAL 策略组选择的节点。'
+              : '所有流量都会直连，不经过代理。',
+        label: '切换',
+      },
+      run: () => repository!.setOpenClashMode(mode),
+    });
   };
 
   return (
@@ -128,24 +122,34 @@ export default function OpenClashScreen() {
             <View style={styles.heroIcon}>
               <Shield size={25} color={colors.ink} />
             </View>
-            <View>
+            <View style={styles.configCopy}>
               <AppText kind="headline" style={styles.white}>
                 {data.running ? '服务运行中' : '服务已停止'}
               </AppText>
               <AppText kind="caption" style={styles.heroMuted}>
-                {data.version || '版本未知'} · 控制器
-                {data.controllerReachable ? '可访问' : '不可访问'}
+                插件 {data.pluginVersion || '未知'} · 核心 {data.coreVersion || '未知'}
               </AppText>
+              {data.running && !data.controllerReachable ? (
+                <AppText kind="caption" style={styles.heroWarning}>
+                  手机无法访问控制器，节点和连接不可用
+                </AppText>
+              ) : null}
             </View>
           </View>
           <Pressable
-            disabled={action === 'power'}
+            accessibilityRole="button"
+            accessibilityLabel={data.running ? '停止 OpenClash' : '启动 OpenClash'}
+            disabled={busy != null}
             onPress={toggle}
             style={[
               styles.power,
               data.running ? styles.powerOn : styles.powerOff,
             ]}>
-            <Power size={20} color={colors.surface} />
+            {busy === 'power' ? (
+              <ActivityIndicator size="small" color={colors.surface} />
+            ) : (
+              <Power size={20} color={colors.surface} />
+            )}
           </Pressable>
         </View>
         <View style={styles.metrics}>
@@ -159,9 +163,20 @@ export default function OpenClashScreen() {
             value={data.latencyMs == null ? '—' : `${data.latencyMs} ms`}
           />
         </View>
+        <View style={styles.metrics}>
+          <Metric label="核心内存" value={formatBytes(data.memoryBytes)} />
+          <Metric
+            label="累计流量"
+            value={`↓${formatBytes(data.downloadTotalBytes)}\n↑${formatBytes(data.uploadTotalBytes)}`}
+          />
+          <Metric
+            label="核心 CPU"
+            value={data.cpuPercent == null ? '—' : `${data.cpuPercent.toFixed(1)}%`}
+          />
+        </View>
       </View>
 
-      <SectionHeader title="运行模式" />
+      <SectionHeader title="代理模式" />
       <View style={styles.modeSelector}>
         {[
           ['rule', '规则'],
@@ -172,7 +187,7 @@ export default function OpenClashScreen() {
             key={mode}
             label={label}
             selected={data.mode === mode}
-            onPress={() => changeMode(mode as ClashMode)}
+            onPress={() => changeMode(mode as ClashMode, label)}
           />
         ))}
       </View>
@@ -196,80 +211,113 @@ export default function OpenClashScreen() {
         </View>
       </Card>
 
+      <SectionHeader title="管理" />
+      <Card style={styles.menu}>
+        {sections.map(({ href, title, detail, Icon }, index) => (
+          <Pressable
+            key={href}
+            accessibilityRole="button"
+            onPress={() => router.push(href as Href)}
+            style={({ pressed }) => [
+              styles.menuRow,
+              index > 0 && styles.menuBorder,
+              pressed && styles.pressed,
+            ]}>
+            <View style={styles.configIcon}>
+              <Icon size={20} color={colors.blueDark} />
+            </View>
+            <View style={styles.configCopy}>
+              <AppText style={styles.configName}>{title}</AppText>
+              <Muted>{detail}</Muted>
+            </View>
+            <ChevronRight size={19} color={colors.muted} />
+          </Pressable>
+        ))}
+      </Card>
+
       <SectionHeader title="快捷操作" />
       <View style={styles.actionGrid}>
         <ActionTile
           icon={<RefreshCcw size={21} color={colors.blueDark} />}
           label="更新订阅"
+          loading={busy === 'update'}
+          disabled={busy != null || !data.activeConfigSubscribed}
           onPress={() =>
-            runAction(
-              'update',
-              () => repository!.updateOpenClashConfig(data.activeConfig),
-              'OpenClash 已开始后台更新当前配置，可稍后下拉刷新查看结果。',
-            )
+            execute({
+              key: 'update',
+              confirm: {
+                title: `更新 ${data.activeConfig}？`,
+                message:
+                  '路由器会重新下载订阅；内容有变化时 OpenClash 会重启，代理连接会短暂中断。',
+                label: '更新',
+              },
+              run: async () =>
+                (await repository!.updateOpenClashConfig(data.activeConfig!))
+                  ? '订阅已更新，配置文件内容已变化。'
+                  : '更新已执行，但配置文件没有变化：可能已是最新，也可能下载失败，请查看插件日志。',
+            })
           }
         />
         <ActionTile
           icon={<Sparkles size={21} color={colors.blueDark} />}
           label="清理 DNS"
+          loading={busy === 'dns'}
+          disabled={busy != null || !data.controllerReachable}
           onPress={() =>
-            runAction(
-              'dns',
-              () => repository!.flushOpenClashDns(),
-              'DNS 缓存清理命令已执行。',
-            )
+            execute({
+              key: 'dns',
+              confirm: {
+                title: '清理 DNS 缓存？',
+                message: '会清空核心的 DNS 与 Fake-IP 缓存，部分应用可能需要重新连接。',
+                label: '清理',
+              },
+              run: async () => {
+                await repository!.flushOpenClashDns();
+                return 'DNS 与 Fake-IP 缓存已清理。';
+              },
+            })
           }
         />
         <ActionTile
           icon={<Play size={21} color={colors.blueDark} />}
           label="重启服务"
+          loading={busy === 'restart'}
+          disabled={busy != null || !data.running}
           onPress={() =>
-            runAction('restart', () => repository!.openClashAction('restart'))
+            execute({
+              key: 'restart',
+              confirm: {
+                title: '重启 OpenClash？',
+                message: '代理连接会中断约一分钟。',
+                label: '确认重启',
+                danger: true,
+              },
+              run: async () => {
+                await repository!.openClashAction('restart');
+                return 'OpenClash 已重启，核心正在运行。';
+              },
+            })
           }
         />
         <ActionTile
           icon={<Globe2 size={21} color={colors.blueDark} />}
-          label="LuCI 管理"
+          label="LuCI Web"
           onPress={() =>
             router.push({
               pathname: '/luci',
               params: {
-                title: 'OpenClash 高级管理',
+                title: 'OpenClash · LuCI Web',
                 path: '/cgi-bin/luci/admin/services/openclash',
               },
             })
           }
         />
       </View>
-
-      <Card style={styles.logCard}>
-        <View style={styles.logHeader}>
-          <View style={styles.logTitle}>
-            <Activity size={16} color={colors.blueDark} />
-            <AppText kind="caption" style={styles.logLabel}>最近日志</AppText>
-          </View>
-          <Pressable onPress={state.reload}>
-            <RefreshCcw size={16} color={colors.muted} />
-          </Pressable>
-        </View>
-        <AppText kind="data" style={styles.log}>
-          {data.recentLog || '暂无可读取的核心日志'}
-        </AppText>
-      </Card>
-
-      <PrimaryButton
-        label="在原始 LuCI 中打开全部设置"
-        onPress={() =>
-          router.push({
-            pathname: '/luci',
-            params: {
-              title: 'OpenClash',
-              path: '/cgi-bin/luci/admin/services/openclash',
-            },
-          })
-        }
-        icon={<ExternalLink size={18} color={colors.surface} />}
-      />
+      {data.activeConfig && !data.activeConfigSubscribed ? (
+        <Muted>
+          当前配置没有关联订阅，因此“更新订阅”不可用；节点和规则提供者可在“配置与订阅”中单独更新。
+        </Muted>
+      ) : null}
     </Screen>
   );
 }
@@ -286,17 +334,28 @@ function Metric({ label, value }: { label: string; value: string }) {
 function ActionTile({
   icon,
   label,
+  loading,
+  disabled,
   onPress,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   label: string;
+  loading?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.actionTile, pressed && styles.pressed]}>
-      {icon}
+      style={({ pressed }) => [
+        styles.actionTile,
+        disabled && !loading && styles.disabled,
+        pressed && styles.pressed,
+      ]}>
+      {loading ? <ActivityIndicator color={colors.blueDark} /> : icon}
       <AppText kind="caption" style={styles.actionLabel}>{label}</AppText>
     </Pressable>
   );
@@ -305,7 +364,7 @@ function ActionTile({
 const styles = StyleSheet.create({
   hero: { borderRadius: radii.xl, backgroundColor: colors.ink, padding: 16, gap: 14 },
   heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  heroIdentity: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  heroIdentity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
   heroIcon: {
     width: 48,
     height: 48,
@@ -316,6 +375,7 @@ const styles = StyleSheet.create({
   },
   white: { color: colors.surface },
   heroMuted: { color: '#A9B6BD' },
+  heroWarning: { color: '#F4B95E' },
   power: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   powerOn: { backgroundColor: colors.green },
   powerOff: { backgroundColor: colors.muted },
@@ -329,6 +389,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: colors.surfaceSoft,
   },
+  menu: { paddingVertical: 0 },
+  menuRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  menuBorder: { borderTopWidth: 1, borderTopColor: colors.line },
   configCard: { gap: 11 },
   configTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   configIcon: {
@@ -355,9 +418,5 @@ const styles = StyleSheet.create({
   },
   actionLabel: { fontWeight: '700', fontSize: 10 },
   pressed: { opacity: 0.65 },
-  logCard: { borderWidth: 0, backgroundColor: colors.surfaceSoft, gap: 8 },
-  logHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  logTitle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  logLabel: { color: colors.blueDark, fontWeight: '700' },
-  log: { color: colors.ink2, fontSize: 9 },
+  disabled: { opacity: 0.45 },
 });

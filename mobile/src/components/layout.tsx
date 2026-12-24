@@ -36,6 +36,7 @@ export function Screen({
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
+          removeClippedSubviews={false}
           showsVerticalScrollIndicator={false}
           refreshControl={
             onRefresh ? (

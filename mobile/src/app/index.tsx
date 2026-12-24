@@ -43,9 +43,14 @@ export default function ConnectionScreen() {
   const [manual, setManual] = useState(add === '1');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 连接成功会把当前路由器排到列表首位。若与页面跳转同时发生，Android 会因
+  // 重复挂载视图而崩溃，因此连接期间固定显示点击前的列表。
+  const [frozenProfiles, setFrozenProfiles] =
+    useState<typeof savedProfiles | null>(null);
+  const visibleProfiles = frozenProfiles ?? savedProfiles;
 
   useEffect(() => {
-    if (!savedProfile || add === '1') {
+    if (!savedProfile || add === '1' || frozenProfiles) {
       return;
     }
     const task = setTimeout(() => {
@@ -56,18 +61,20 @@ export default function ConnectionScreen() {
       setManual(true);
     }, 0);
     return () => clearTimeout(task);
-  }, [add, savedProfile]);
+  }, [add, frozenProfiles, savedProfile]);
 
   const handleConnect = async () => {
     setLoading(true);
+    setFrozenProfiles(savedProfiles);
     setError(null);
     try {
       const baseUrl = normalizeRouterUrl(address);
       await connect({ baseUrl, username: username.trim(), password, remember });
+      setLoading(false);
       router.replace('/(tabs)/overview');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '连接失败');
-    } finally {
+      setFrozenProfiles(null);
       setLoading(false);
     }
   };
@@ -78,15 +85,15 @@ export default function ConnectionScreen() {
   };
 
   const connectSaved = async (profile: (typeof savedProfiles)[number]) => {
-    setLoading(true);
+    if (frozenProfiles) return;
+    setFrozenProfiles(savedProfiles);
     setError(null);
     try {
       await connect(profile);
       router.replace('/(tabs)/overview');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '连接失败');
-    } finally {
-      setLoading(false);
+      setFrozenProfiles(null);
     }
   };
 
@@ -117,11 +124,11 @@ export default function ConnectionScreen() {
           </AppText>
         </View>
 
-        {add !== '1' && savedProfiles.length ? (
+        {add !== '1' && visibleProfiles.length ? (
           <View style={styles.savedSection}>
             <AppText kind="caption" style={styles.savedTitle}>已保存的路由器</AppText>
             <View style={styles.savedList}>
-              {savedProfiles.map((profile) => (
+              {visibleProfiles.map((profile) => (
                 <Pressable
                   key={`${profile.baseUrl}:${profile.username}`}
                   disabled={loading}

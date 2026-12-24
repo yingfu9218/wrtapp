@@ -1,9 +1,20 @@
 import type {
+  AppFilterCategory,
+  AppFilterRuleKind,
+  AppFilterSnapshot,
+  AppFilterUser,
   DashboardSnapshot,
+  DdnsSnapshot,
+  OpenClashConfigs,
+  OpenClashConnection,
+  OpenClashLogs,
+  OpenClashProxyGroup,
+  OpenClashSettings,
   OpenClashSnapshot,
   SystemLogSnapshot,
   SystemOverview,
   TimeControlSnapshot,
+  UpnpSnapshot,
   WifiEnvironmentSnapshot,
 } from '@/types/router';
 
@@ -27,6 +38,8 @@ export const demoDashboard: DashboardSnapshot = {
     timeControlQuota: true,
     turboAcc: true,
     ddns: true,
+    ddnsGo: true,
+    upnp: true,
   },
   devices: [
     { id: '1', name: 'Ying 的 iPhone', mac: '02:42:AC:11:00:02', ipv4: '192.168.1.102', connection: 'wireless', online: true },
@@ -45,21 +58,108 @@ export const demoDashboard: DashboardSnapshot = {
     { id: 'appfilter', title: 'OpenAppFilter', description: '按应用识别与过滤', installed: true, running: true },
     { id: 'turboacc', title: 'TurboACC', description: '网络加速', installed: true, running: true },
     { id: 'ddns', title: '动态 DNS', description: '域名解析', installed: true, running: true },
+    { id: 'upnp', title: 'UPnP', description: '端口映射与访问控制', installed: true, running: true },
   ],
 };
 
 export const demoOpenClash: OpenClashSnapshot = {
   installed: true,
   running: true,
-  version: 'v0.47.133',
+  pluginVersion: 'v0.48.002',
+  coreVersion: 'alpha-demo',
   mode: 'rule',
   activeConfig: 'Home.yaml',
+  activeConfigSubscribed: true,
   controllerReachable: true,
   uploadBytesPerSecond: 1_820_000,
   downloadBytesPerSecond: 10_800_000,
-  connections: 42,
+  uploadTotalBytes: 820_000_000,
+  downloadTotalBytes: 12_400_000_000,
+  connections: 2,
   latencyMs: 31,
-  recentLog: '09:38:21  config reload completed in 1.8s',
+  memoryBytes: 78_000_000,
+  cpuPercent: 4.2,
+};
+
+export const demoOpenClashGroups: OpenClashProxyGroup[] = [
+  {
+    name: '节点选择',
+    type: 'Selector',
+    now: '自动选择',
+    selectable: true,
+    nodes: [
+      { name: '自动选择', type: 'URLTest', delayMs: 31 },
+      { name: '香港 01', type: 'Trojan', delayMs: 31 },
+      { name: '日本 01', type: 'VLESS', delayMs: 68 },
+      { name: 'DIRECT', type: 'Direct' },
+    ],
+  },
+  {
+    name: '自动选择',
+    type: 'URLTest',
+    now: '香港 01',
+    selectable: false,
+    nodes: [
+      { name: '香港 01', type: 'Trojan', delayMs: 31 },
+      { name: '日本 01', type: 'VLESS', delayMs: 68 },
+    ],
+  },
+];
+
+export const demoOpenClashConnections: OpenClashConnection[] = [
+  {
+    id: 'demo-1',
+    target: 'www.example.com:443',
+    source: '192.168.1.21',
+    network: 'TCP',
+    rule: 'RuleSet · proxy',
+    chain: '节点选择 › 自动选择 › 香港 01',
+    uploadBytes: 18_400,
+    downloadBytes: 642_000,
+    startedAt: Date.now() - 60_000,
+  },
+  {
+    id: 'demo-2',
+    target: 'cdn.example.cn:443',
+    source: '192.168.1.35',
+    network: 'UDP',
+    rule: 'GeoIP · CN',
+    chain: 'DIRECT',
+    uploadBytes: 5_200,
+    downloadBytes: 92_000,
+    startedAt: Date.now() - 180_000,
+  },
+];
+
+export const demoOpenClashConfigs: OpenClashConfigs = {
+  files: [
+    { name: 'Home.yaml', sizeBytes: 48_200, modifiedAt: Date.now() - 86_400_000, active: true, subscribed: true },
+    { name: 'Travel.yaml', sizeBytes: 12_100, modifiedAt: Date.now() - 864_000_000, active: false, subscribed: false },
+  ],
+  providers: [
+    { kind: 'proxy', name: 'home', count: 24, remote: true, updatedAt: Date.now() - 3_600_000, usedBytes: 32_000_000_000, totalBytes: 214_000_000_000, expiresAt: Date.now() + 7_776_000_000 },
+    { kind: 'rule', name: 'cn-domain', count: 11_204, remote: true, updatedAt: Date.now() - 7_200_000 },
+  ],
+};
+
+export const demoOpenClashSettings: OpenClashSettings = {
+  running: true,
+  operationMode: 'fake-ip',
+  runMode: 'normal',
+  metaSniffer: true,
+  respectRules: false,
+  streamUnlock: false,
+  chinaRoute: '1',
+  logLevel: 'info',
+};
+
+export const demoOpenClashLogs: OpenClashLogs = {
+  plugin: [
+    { time: '2026-12-25 09:38:21', level: 'info', message: 'OpenClash 启动成功，等待服务器上线' },
+  ],
+  core: [
+    { time: '2026-12-25 09:38:20', level: 'info', message: 'Start initial configuration in progress' },
+  ],
 };
 
 export const demoSystemOverview: SystemOverview = {
@@ -188,4 +288,143 @@ export const demoTimeControl: TimeControlSnapshot = {
       online: true,
     },
   ],
+};
+
+export const demoDdns: DdnsSnapshot = {
+  installed: true,
+  daemonEnabled: true,
+  version: '2.8.2',
+  servicesListUpdated: '2026-07-29 09:35',
+  services: [
+    {
+      section: 'home_ipv4',
+      domain: 'home.example.com',
+      provider: 'dnspod.cn',
+      enabled: true,
+      running: true,
+      ipv6: false,
+      ipSource: 'network',
+      network: 'wan',
+      registeredIp: '203.0.113.26',
+      lastUpdate: '2026-07-29 09:41',
+      nextCheck: '2026-07-29 09:51',
+      nextUpdate: '2026-08-01 09:41',
+      checkInterval: 10,
+      checkUnit: 'minutes',
+      forceInterval: 72,
+      forceUnit: 'hours',
+      secure: true,
+    },
+  ],
+  ddnsGo: {
+    installed: true,
+    enabled: true,
+    running: true,
+    listen: '[::]:9876',
+    updateIntervalSeconds: 300,
+    webEnabled: true,
+    insecure: false,
+  },
+};
+
+export const demoUpnp: UpnpSnapshot = {
+  installed: true,
+  running: true,
+  settings: {
+    enabled: true,
+    enableUpnp: true,
+    enableNatPmp: true,
+    secureMode: true,
+  },
+  mappings: [
+    {
+      token: '1',
+      clientName: 'PlayStation',
+      clientAddress: '192.168.1.120',
+      clientPort: 3074,
+      externalPort: 3074,
+      protocol: 'UDP',
+      expiresSeconds: 3210,
+      description: 'Game networking',
+    },
+  ],
+  aclRuleCount: 2,
+};
+
+export const demoAppFilter: AppFilterSnapshot = {
+  availability: 'ready',
+  running: true,
+  version: '7.0.3',
+  featureVersion: 'demo',
+  appCount: 4,
+  deviceTime: '2026-12-24T21:45:00',
+  app: {
+    enabled: true,
+    rules: [
+      {
+        kind: 'app',
+        id: 1,
+        name: '晚间禁用短视频',
+        enabled: true,
+        scope: 'single',
+        mac: '02:42:AC:11:00:06',
+        userName: '儿童平板',
+        periods: [{ weekdays: [1, 2, 3, 4, 5], start: '20:00', end: '23:00' }],
+        filterQuic: true,
+        appIds: [1002, 2001],
+        limitMode: 'range',
+        dailyLimits: [0, 0, 0, 0, 0, 0, 0],
+      },
+    ],
+  },
+  access: {
+    enabled: true,
+    rules: [
+      {
+        kind: 'access',
+        id: 2,
+        name: '平板每日两小时',
+        enabled: true,
+        scope: 'single',
+        mac: '02:42:AC:11:00:06',
+        userName: '儿童平板',
+        periods: [],
+        filterQuic: false,
+        appIds: [],
+        limitMode: 'duration',
+        dailyLimits: [180, 120, 120, 120, 120, 120, 180],
+      },
+    ],
+  },
+};
+
+export const demoAppFilterCategories: AppFilterCategory[] = [
+  {
+    name: '社交与通讯',
+    apps: [
+      { id: 1001, name: '即时通讯' },
+      { id: 1002, name: '短视频' },
+    ],
+  },
+  {
+    name: '游戏',
+    apps: [
+      { id: 2001, name: '网络游戏' },
+      { id: 2002, name: '游戏平台' },
+    ],
+  },
+];
+
+export const demoAppFilterUsers: AppFilterUser[] = demoDashboard.devices.map(
+  (device) => ({
+    mac: device.mac,
+    name: device.name,
+    ip: device.ipv4,
+    online: device.online,
+  }),
+);
+
+export const demoAppFilterWhitelists: Record<AppFilterRuleKind, AppFilterUser[]> = {
+  app: [demoAppFilterUsers[1]],
+  access: [],
 };

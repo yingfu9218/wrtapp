@@ -97,11 +97,12 @@ export default function OverviewScreen() {
             </AppText>
           </View>
           <AppText kind="data" style={styles.darkMuted}>
-            {data.latencyMs == null ? 'WAN' : `${data.latencyMs} ms`}
+            {data.latencyMs == null ? (data.uplinkViaLan ? 'LAN' : 'WAN') : `${data.latencyMs} ms`}
           </AppText>
         </View>
         <AppText kind="data" style={styles.darkMuted}>
           {data.wanAddress || '未获取公网地址'}
+          {data.uplinkViaLan ? ' · 经 LAN 网关上网' : ''}
         </AppText>
         <View style={styles.trafficRow}>
           <View style={styles.trafficBox}>

@@ -6,7 +6,7 @@ WrtPilot 是一款面向 OpenWrt/LEDE 的跨平台手机管理 App。项目使�
 
 ## 当前状态
 
-当前 App 版本为 `1.0.4`，Android `versionCode` 为 `5`。
+当前 App 版本为 `1.2.0`，Android `versionCode` 为 `9`。
 
 已实现：
 
@@ -16,9 +16,13 @@ WrtPilot 是一款面向 OpenWrt/LEDE 的跨平台手机管理 App。项目使�
 - 设备列表、设备详情和 TimeControl 管控入口。
 - Wi‑Fi 启停、SSID、加密方式、密码和隐藏广播编辑。
 - Wi‑Fi 环境扫描、附近网络、信道占用分析和推荐信道应用。
-- OpenClash 状态、流量、连接、延迟、运行控制和规则模式切换。
-- OpenAppFilter 应用过滤和三种时间规则。
+- OpenClash 状态、流量、连接、延迟、运行控制和代理模式切换。
+- OpenClash 策略组节点切换与测速、活动连接管理、配置切换与订阅更新、节点/规则提供者更新、TUN/混合模式与常用开关、插件与核心日志。
+- MetaCubeXD 管理面板内嵌，自动登录控制器。
+- OpenAppFilter 7.x 多规则应用过滤、访问控制（时段、时长、流量）和白名单。
 - TimeControl 规则新增、编辑、启停、删除和配额管理。
+- Dynamic DNS 服务状态、域名启停、立即检查和 DDNS-Go 管理入口。
+- UPnP/PCP/NAT-PMP 服务设置、活动端口映射和映射删除。
 - 设备健康、网络诊断、系统日志、定时重启和安全重启。
 - 未原生化的高级设置通过当前会话打开 LuCI Web。
 - 与真实连接隔离的演示模式。
@@ -88,18 +92,20 @@ wrtapp/
 | 系统信息 | `system.board`、`system.info` |
 | WAN | `network.interface.dump` |
 | 设备 | `luci-rpc.getHostHints`、`iwinfo.assoclist` |
-| Wi‑Fi | `luci-rpc.getWirelessDevices`、UCI `wireless`、`network.reload` |
+| Wi‑Fi | `luci-rpc.getWirelessDevices`、UCI `wireless`（提交后由 procd 自动重载） |
 | 环境扫描 | `iwinfo.scan`、`iwinfo.freqlist` |
 | 服务状态 | `service.list` |
 | 系统日志 | `log.read` |
 | 定时重启 | `file.read/write /etc/crontabs/root`、`/etc/init.d/cron reload` |
 | 路由器重启 | `system.reboot` |
-| OpenClash | UCI、init 脚本、LuCI action、External Controller |
-| OpenAppFilter | `appfilter` ubus 对象、UCI |
+| OpenClash | UCI、LuCI action、External Controller |
+| OpenAppFilter 7.x | `fwx.common` ubus 接口 |
 | TimeControl | UCI、进程状态文件、配额命令和日志 |
+| Dynamic DNS | `luci.ddns`、UCI `ddns` / `ddns-go`、官方更新 helper |
+| UPnP | `luci.upnp`、UCI `upnpd`、`miniupnpd` 服务 |
 | 网络诊断 | 路由器侧 `ping`、`nslookup`、WAN 和服务状态 |
 
-本机 `.config` 已包含 `logd`、`iwinfo`、`rpcd-mod-iwinfo`、`luci-mod-network`、`luci-mod-status` 和 `luci-mod-system`，能够支撑当前系统日志、无线扫描和系统维护功能。
+本机 `.config` 已包含 `logd`、`iwinfo`、`rpcd-mod-iwinfo`、`luci-mod-network`、`luci-mod-status`、`luci-mod-system`、`luci-app-ddns`、`luci-app-ddns-go`、`luci-app-upnp` 和 `miniupnpd-iptables`，能够支撑当前系统、无线、DDNS 与 UPnP 管理功能。
 
 ## 开发环境
 

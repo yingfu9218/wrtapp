@@ -2,7 +2,7 @@
   "expo": {
     "name": "WrtPilot",
     "slug": "wrtpilot",
-    "version": "1.0.4",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "wrtpilot",
@@ -18,7 +18,7 @@
     },
     "android": {
       "package": "com.yingfu.wrtpilot",
-      "versionCode": 5,
+      "versionCode": 9,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

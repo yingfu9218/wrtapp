@@ -113,7 +113,7 @@ export default function HealthScreen() {
       <Card style={styles.infoCard}>
         <InfoRow
           icon={<Wifi size={18} color={colors.blueDark} />}
-          title="WAN 接口"
+          title={data.uplinkViaLan ? '上行网络（经 LAN 网关）' : 'WAN 接口'}
           detail={data.wanConnected ? data.wanAddress || '已连接' : '未连接'}
           good={data.wanConnected}
         />

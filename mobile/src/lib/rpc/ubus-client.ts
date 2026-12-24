@@ -25,6 +25,9 @@ export interface ExecResult {
 }
 
 let rpcId = 1;
+const anonymousSession = '00000000000000000000000000000000';
+const requestedSessionTimeoutSeconds = 3600;
+const sessionRenewalLeewayMs = 30_000;
 
 export class RouterRpcError extends Error {
   constructor(
@@ -60,10 +63,22 @@ async function fetchWithTimeout(
 export class UbusClient {
   baseUrl: string;
   private rpcUrl: string;
+  private credentials?: {
+    username: string;
+    password: string;
+    timeout: number;
+  };
+  private sessionTimeoutMs = 0;
+  private sessionExpiresAt = 0;
+  private refreshPromise?: Promise<void>;
+  /** 重新登录后仍被 rpcd 拒绝的调用；记住它们，避免轮询时反复登录。 */
+  private deniedCalls = new Set<string>();
+  private luciLoginPromise?: Promise<void>;
+  private luciLoginAt = 0;
 
   constructor(
     baseUrl: string,
-    private session = '00000000000000000000000000000000',
+    private session = anonymousSession,
     rpcUrl?: string,
   ) {
     this.baseUrl = normalizeRouterUrl(baseUrl);
@@ -76,25 +91,30 @@ export class UbusClient {
     password: string,
   ): Promise<{ client: UbusClient; login: LoginResult }> {
     const anonymous = new UbusClient(baseUrl);
-    const login = await anonymous.call<LoginResult>('session', 'login', {
-      username,
-      password,
-    });
+    const login = await anonymous.requestCall<LoginResult>(
+      'session',
+      'login',
+      {
+        username,
+        password,
+        timeout: requestedSessionTimeoutSeconds,
+      },
+    );
     if (!login.ubus_rpc_session) {
       throw new RouterRpcError('登录响应中没有会话令牌');
     }
-    return {
-      client: new UbusClient(
-        anonymous.baseUrl,
-        login.ubus_rpc_session,
-        anonymous.rpcUrl,
-      ),
-      login,
+    const client = new UbusClient(
+      anonymous.baseUrl,
+      login.ubus_rpc_session,
+      anonymous.rpcUrl,
+    );
+    client.credentials = {
+      username,
+      password,
+      timeout: requestedSessionTimeoutSeconds,
     };
-  }
-
-  get sessionId(): string {
-    return this.session;
+    client.applyLogin(login);
+    return { client, login };
   }
 
   async probeReachable(timeoutMs = 3500): Promise<boolean> {
@@ -111,6 +131,58 @@ export class UbusClient {
   }
 
   async call<T = JsonRecord>(
+    object: string,
+    method: string,
+    params: JsonRecord = {},
+    timeoutMs = 9000,
+  ): Promise<T> {
+    const isLogin = object === 'session' && method === 'login';
+    if (!isLogin) await this.ensureSession();
+    const sessionAtRequest = this.session;
+
+    try {
+      return await this.requestCall<T>(object, method, params, timeoutMs);
+    } catch (reason) {
+      if (
+        !isLogin &&
+        reason instanceof RouterRpcError &&
+        reason.ubusCode === 6 &&
+        this.credentials
+      ) {
+        const target = [
+          `${object}.${method}`,
+          params.command ?? params.path ?? params.config,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const denied = () =>
+          new RouterRpcError(
+            `路由器未授权当前账号执行此操作（${target}）`,
+            reason.status,
+            6,
+          );
+        if (this.deniedCalls.has(target)) throw denied();
+        if (this.session === sessionAtRequest) {
+          await this.refreshSession(true);
+        }
+        try {
+          return await this.requestCall<T>(object, method, params, timeoutMs);
+        } catch (retryReason) {
+          if (
+            retryReason instanceof RouterRpcError &&
+            retryReason.ubusCode === 6
+          ) {
+            this.deniedCalls.add(target);
+            throw denied();
+          }
+          throw retryReason;
+        }
+      }
+      throw reason;
+    }
+  }
+
+  private async requestCall<T = JsonRecord>(
     object: string,
     method: string,
     params: JsonRecord = {},
@@ -228,11 +300,17 @@ export class UbusClient {
       this.adoptRpcEndpoint(responseUrl);
       const [code, result] = body.result;
       if (code !== 0) {
+        const isLogin = object === 'session' && method === 'login';
         const message =
           code === 6
-            ? '当前会话没有执行此操作的权限，或登录会话已过期'
+            ? isLogin
+              ? '路由器用户名或密码错误'
+              : '当前会话没有执行此操作的权限，或登录会话已过期'
             : `OpenWrt ubus 调用失败（错误码 ${code}）`;
         throw new RouterRpcError(message, response.status, code);
+      }
+      if (this.credentials && this.session !== anonymousSession) {
+        this.sessionExpiresAt = Date.now() + this.sessionTimeoutMs;
       }
       return (result ?? {}) as T;
     }
@@ -241,6 +319,70 @@ export class UbusClient {
       lastError ??
       new RouterRpcError('找不到可用的 OpenWrt ubus 或 LuCI RPC 接口')
     );
+  }
+
+  private applyLogin(login: LoginResult) {
+    this.session = login.ubus_rpc_session;
+    const expiresSeconds = Number(login.expires);
+    const timeoutSeconds = Number(login.timeout);
+    const requestedSeconds = this.credentials?.timeout ?? 0;
+    const lifetimeSeconds =
+      [expiresSeconds, timeoutSeconds, requestedSeconds].find(
+        (value) => Number.isFinite(value) && value > 0,
+      ) ?? requestedSessionTimeoutSeconds;
+    this.sessionTimeoutMs = lifetimeSeconds * 1000;
+    this.sessionExpiresAt = Date.now() + this.sessionTimeoutMs;
+  }
+
+  private async ensureSession() {
+    if (
+      !this.credentials ||
+      this.session === anonymousSession ||
+      Date.now() < this.sessionExpiresAt - sessionRenewalLeewayMs
+    ) {
+      return;
+    }
+    await this.refreshSession();
+  }
+
+  private async refreshSession(force = false) {
+    if (!this.credentials) {
+      throw new RouterRpcError('当前连接没有可用于自动续登的凭据');
+    }
+    if (
+      !force &&
+      this.session !== anonymousSession &&
+      Date.now() < this.sessionExpiresAt - sessionRenewalLeewayMs
+    ) {
+      return;
+    }
+    if (!this.refreshPromise) {
+      this.refreshPromise = (async () => {
+        const anonymous = new UbusClient(
+          this.baseUrl,
+          anonymousSession,
+          this.rpcUrl,
+        );
+        const login = await anonymous.requestCall<LoginResult>(
+          'session',
+          'login',
+          {
+            username: this.credentials!.username,
+            password: this.credentials!.password,
+            timeout: this.credentials!.timeout,
+          },
+        );
+        if (!login.ubus_rpc_session) {
+          throw new RouterRpcError('自动续登响应中没有会话令牌');
+        }
+        this.baseUrl = anonymous.baseUrl;
+        this.rpcUrl = anonymous.rpcUrl;
+        this.applyLogin(login);
+      })().finally(() => {
+        this.refreshPromise = undefined;
+      });
+    }
+    await this.refreshPromise;
   }
 
   private adoptRpcEndpoint(endpoint: string) {
@@ -288,22 +430,72 @@ export class UbusClient {
     }
   }
 
+  /**
+   * LuCI 只接受自己创建的会话（含 token 字段），ubus session.login 的会话会被
+   * 返回 403。这里提交 LuCI 登录表单，Cookie 由系统保存并与 WebView 共用。
+   */
+  async loginLuci(): Promise<void> {
+    if (!this.credentials) {
+      throw new RouterRpcError('当前连接没有可用于登录 LuCI 的凭据');
+    }
+    if (!this.luciLoginPromise) {
+      const { username, password } = this.credentials;
+      this.luciLoginPromise = (async () => {
+        const response = await fetchWithTimeout(
+          new URL('/cgi-bin/luci/', `${this.baseUrl}/`).toString(),
+          {
+            method: 'POST',
+            credentials: 'include',
+            // 登录成功返回 302，不需要继续加载 LuCI 首页。
+            redirect: 'manual',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `luci_username=${encodeURIComponent(username)}&luci_password=${encodeURIComponent(password)}`,
+          },
+          15000,
+        );
+        if (response.status >= 400) {
+          throw new RouterRpcError(
+            `LuCI 登录失败（HTTP ${response.status}）`,
+            response.status,
+          );
+        }
+        this.luciLoginAt = Date.now();
+      })().finally(() => {
+        this.luciLoginPromise = undefined;
+      });
+    }
+    await this.luciLoginPromise;
+  }
+
   async luciGet<T = JsonRecord>(
     pathname: string,
     query: Record<string, string> = {},
+    timeoutMs = 15000,
   ): Promise<T> {
     const url = new URL(pathname, `${this.baseUrl}/`);
     Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
-    const response = await fetchWithTimeout(url.toString(), {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json, text/plain, */*',
-        Cookie: `sysauth_http=${this.session}; sysauth_https=${this.session}`,
-      },
-    }, 15000);
+    const request = () =>
+      fetchWithTimeout(
+        url.toString(),
+        {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Accept: 'application/json, text/plain, */*' },
+        },
+        timeoutMs,
+      );
+    const requestedAt = Date.now();
+    let response = await request();
+    if ([401, 403].includes(response.status) && this.credentials) {
+      // 并发请求可能已经完成登录，此时直接重试即可。
+      if (this.luciLoginAt < requestedAt) await this.loginLuci();
+      response = await request();
+    }
     if (!response.ok) {
       throw new RouterRpcError(
-        `LuCI 接口返回 HTTP ${response.status}`,
+        response.status === 403
+          ? '路由器拒绝了 LuCI 访问，请重新连接路由器后再试'
+          : `LuCI 接口返回 HTTP ${response.status}`,
         response.status,
       );
     }

@@ -34,9 +34,9 @@
 
 ## 已确定的功能边界
 
-- OpenClash：不得修改 OpenClash 源码。只使用现有 UCI、init 脚本、LuCI action 和 Clash External Controller API。
+- OpenClash：不得修改 OpenClash 源码。只使用现有 UCI、LuCI action 和 Clash External Controller API；rpcd ACL 未放行其 init 脚本与 `pidof`，不要改用 `file.exec`。
 - TimeControl：以 `/Users/yingfu/www/lede/package/luci-app-timecontrol` 为准。它没有独立全局启停字段，运行状态和规则启用状态不能混为一谈。
-- OpenAppFilter：以固件 `appfilter` ubus 对象和 LuCI 源码为准。时间规则支持固定时段、动态循环和每日限额。
+- OpenAppFilter：仅支持 7.x，以固件 `fwx` ubus 对象的 `common` 方法和 LuCI 源码为准。应用过滤按时段生效；访问控制支持禁止时段、每日时长和每日流量。
 - 定时重启：只维护 `/etc/crontabs/root` 中带 `wrtpilot:scheduled-reboot` 标记的内容，不能覆盖用户其它 cron 任务。
 - 系统日志：使用官方 `log.read`。没有标准清空接口时不使用伪造或高风险命令提供“清空日志”。
 - 环境扫描：使用 `iwinfo.scan`；推荐信道前先读取 `iwinfo.freqlist`，只推荐当前射频可用信道。
